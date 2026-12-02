@@ -3,7 +3,7 @@
 All notable changes to the NexKeyRuntime public repository will be
 documented in this file.
 
-## [Unreleased]
+## [1.4.7] - 2026-12-02
 
 ### Fixed
 
