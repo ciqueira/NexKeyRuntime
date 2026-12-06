@@ -3,10 +3,11 @@
 All notable changes to the NexKeyRuntime public repository will be
 documented in this file.
 
-## [1.4.7] - 2026-12-02
+## [1.4.7] - 2026-12-05
 
 ### Fixed
 
+- **Client Version Sync on Shared Receipts (`nexkeyruntime_license_set_metadata`):** Ensured upgraded clients or SDK builds report their updated version once on startup even when sharing a valid local receipt, while preserving normal background sync scheduling afterward. Clarified `nexkeyruntime_license_set_metadata()` in `nexkeyruntime.h` as optional client-identity configuration for both Profile A and Profile B integrators.
 - **Revoked Snapshot Status Preservation (`NexKeyRuntimeLicenseSnapshot`):** Sets `snapshot.status` to `NEXKEYRUNTIME_LICENSE_REVOKED` (with `NEXKEYRUNTIME_RENDER_DENY`) in memory after a sync receives a revocation outcome and clears the local receipt, so integrators and desktop apps can distinguish a revoked license from `NEXKEYRUNTIME_LICENSE_NOT_ACTIVATED`.
 - **Background Sync Suppression & Permanent Error Handling (`nexkeyruntime_license_load_local`):** Prevented `nexkeyruntime_license_load_local()` from starting background sync when no local receipt is present (`NEXKEYRUNTIME_LICENSE_NOT_ACTIVATED`). Added a bounded retry limit for permanent not-found or malformed sync responses so background polling pauses until an explicit `nexkeyruntime_license_request_sync()` or reactivation, while preserving local receipts and backoff for transient errors.
 - **Safe License Deactivation Receipt Preservation (`nexkeyruntime_license_deactivate`):** Mapped deactivation-limit responses to `NEXKEYRUNTIME_E_ACTIVATION_LIMIT` and preserved local license receipts and stored keys whenever deactivation fails or is rejected (policy, rate-limit, or server errors). Local state is now cleared only when deactivation is confirmed or the activation is already removed or revoked.
