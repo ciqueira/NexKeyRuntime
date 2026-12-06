@@ -7,6 +7,11 @@ if(WIN32 AND NOT DEFINED CMAKE_CONFIGURATION_TYPES)
     "Supported build configurations (matches published Release /MT SDK library)")
 endif()
 
+# Default macOS deployment target to 14.6 (Sonoma) unless explicitly overridden.
+if(APPLE AND (NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET OR CMAKE_OSX_DEPLOYMENT_TARGET STREQUAL ""))
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "14.6" CACHE STRING "Minimum macOS deployment version" FORCE)
+endif()
+
 project(NexKeyRuntimeWorkspace LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
