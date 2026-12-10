@@ -17,6 +17,8 @@
 
 #include <nexkeyruntime/nexkeyruntime.h>
 
+#include "RecoveryTool.h"
+
 #if __has_include("DctlPackager.h")
 #define NEXKEYCTL_HAS_DCTL_PACKAGER 1
 #include "DctlPackager.h"
@@ -31,12 +33,21 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 namespace {
 
@@ -120,19 +131,10 @@ std::string receiptsDirectory(const std::string &tenantId) {
 #endif
 }
 
-// How many receipts are actually sitting there.
-//
-// NOT "does the directory exist" — that would always answer yes and prove
-// nothing: resolveTenantPaths(, NEXKEYRUNTIME_SCOPE_USER) creates the whole chain with mkdir -p
-// semantics, so by the time any command has run the directory exists no
-// matter which path was resolved. A sandboxed host would cheerfully create
-// its own redirected copy and look just as healthy.
-//
 // Counting receipts rather than only checking directory existence:
-// resolveTenantPaths(, NEXKEYRUNTIME_SCOPE_USER) creates the directory chain,
-// so a sandboxed host would create its own redirected directory and appear
-// healthy. Printing the path string together with this count makes container
-// redirection immediately visible.
+// directory creation happens automatically on resolve, so a sandboxed host
+// would create its own redirected directory and appear healthy. Printing the
+// path string together with this count makes container redirection visible.
 int receiptCount(const std::string &path) {
   if (path.empty()) return -1;
   std::error_code ec;
@@ -227,6 +229,218 @@ bool hasFlag(int argc, char **argv, const char *name) {
     if (std::strcmp(argv[i], name) == 0) return true;
   }
   return false;
+}
+
+std::string formatIsoUtc(int64_t unixSeconds) {
+  std::time_t raw = static_cast<std::time_t>(unixSeconds);
+  std::tm utcTm{};
+#if defined(_WIN32)
+  if (gmtime_s(&utcTm, &raw) != 0) {
+    return std::to_string(unixSeconds);
+  }
+#else
+  if (!gmtime_r(&raw, &utcTm)) {
+    return std::to_string(unixSeconds);
+  }
+#endif
+  char buf[32] = {};
+  if (std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &utcTm) == 0) {
+    return std::to_string(unixSeconds);
+  }
+  return std::string(buf);
+}
+
+bool parseRecoveryOption(int argc, char **argv, int &index,
+                         const char *flagName, bool &seen,
+                         std::string &outValue, std::string &err) {
+  const std::size_t len = std::strlen(flagName);
+  const char *arg = argv[index];
+  if (std::strcmp(arg, flagName) == 0) {
+    if (seen) {
+      err = std::string("duplicate flag: ") + flagName;
+      return true;
+    }
+    if (index + 1 >= argc || argv[index + 1][0] == '\0' ||
+        std::strncmp(argv[index + 1], "--", 2) == 0) {
+      err = std::string(flagName) + " requires a value";
+      return true;
+    }
+    seen = true;
+    outValue = argv[++index];
+    return true;
+  }
+  if (std::strncmp(arg, flagName, len) == 0 && arg[len] == '=') {
+    if (seen) {
+      err = std::string("duplicate flag: ") + flagName;
+      return true;
+    }
+    const char *val = arg + len + 1;
+    if (val[0] == '\0') {
+      err = std::string(flagName) + " cannot be empty";
+      return true;
+    }
+    seen = true;
+    outValue = val;
+    return true;
+  }
+  return false;
+}
+
+int runRecoveryKeygenCli(int argc, char **argv) {
+  nexkeyctl::RecoveryKeygenOptions opts;
+  bool seenCmd = false;
+  bool seenOut = false;
+  bool seenForce = false;
+
+  for (int i = 1; i < argc; ++i) {
+    const char *arg = argv[i];
+    if (std::strcmp(arg, "--recovery-keygen") == 0) {
+      if (seenCmd) {
+        std::fprintf(stderr, "nexkeyctl: duplicate flag: --recovery-keygen\n");
+        return 2;
+      }
+      seenCmd = true;
+      continue;
+    }
+    if (std::strcmp(arg, "--force") == 0) {
+      if (seenForce) {
+        std::fprintf(stderr, "nexkeyctl: duplicate flag: --force\n");
+        return 2;
+      }
+      seenForce = true;
+      opts.force = true;
+      continue;
+    }
+    std::string parseErr;
+    if (parseRecoveryOption(argc, argv, i, "--out", seenOut, opts.outPath,
+                            parseErr)) {
+      if (!parseErr.empty()) {
+        std::fprintf(stderr, "nexkeyctl: %s\n", parseErr.c_str());
+        return 2;
+      }
+      continue;
+    }
+    std::fprintf(
+        stderr,
+        "nexkeyctl: unknown or invalid argument for --recovery-keygen: %s\n",
+        arg);
+    return 2;
+  }
+
+  if (!seenOut || opts.outPath.empty()) {
+    std::fprintf(stderr,
+                 "nexkeyctl: --recovery-keygen needs --out=PATH [--force]\n");
+    return 2;
+  }
+
+  const nexkeyctl::RecoveryKeygenResult res = nexkeyctl::runRecoveryKeygen(opts);
+  if (!res.ok) {
+    std::fprintf(stderr, "nexkeyctl: recovery-keygen failed: %s\n",
+                 res.error.c_str());
+    return 1;
+  }
+
+  std::printf("wrote              : %s\n", opts.outPath.c_str());
+  std::printf("public key (x)     : %s\n", res.publicKeyX.c_str());
+  return 0;
+}
+
+int runRecoveryIssueCli(int argc, char **argv) {
+  nexkeyctl::RecoveryIssueOptions opts;
+  std::string expiresAtStr;
+  bool seenCmd = false;
+  bool seenReq = false;
+  bool seenKey = false;
+  bool seenEdition = false;
+  bool seenOut = false;
+  bool seenKeyId = false;
+  bool seenTenant = false;
+  bool seenExpiresAt = false;
+
+  for (int i = 1; i < argc; ++i) {
+    const char *arg = argv[i];
+    if (std::strcmp(arg, "--recovery-issue") == 0) {
+      if (seenCmd) {
+        std::fprintf(stderr, "nexkeyctl: duplicate flag: --recovery-issue\n");
+        return 2;
+      }
+      seenCmd = true;
+      continue;
+    }
+    std::string parseErr;
+    if (parseRecoveryOption(argc, argv, i, "--req", seenReq, opts.reqPath,
+                            parseErr) ||
+        parseRecoveryOption(argc, argv, i, "--key", seenKey, opts.keyPath,
+                            parseErr) ||
+        parseRecoveryOption(argc, argv, i, "--edition", seenEdition,
+                            opts.edition, parseErr) ||
+        parseRecoveryOption(argc, argv, i, "--out", seenOut, opts.outPath,
+                            parseErr) ||
+        parseRecoveryOption(argc, argv, i, "--key-id", seenKeyId, opts.keyId,
+                            parseErr) ||
+        parseRecoveryOption(argc, argv, i, "--tenant", seenTenant,
+                            opts.expectedTenant, parseErr) ||
+        parseRecoveryOption(argc, argv, i, "--expires-at", seenExpiresAt,
+                            expiresAtStr, parseErr)) {
+      if (!parseErr.empty()) {
+        std::fprintf(stderr, "nexkeyctl: %s\n", parseErr.c_str());
+        return 2;
+      }
+      continue;
+    }
+    std::fprintf(
+        stderr,
+        "nexkeyctl: unknown or invalid argument for --recovery-issue: %s\n",
+        arg);
+    return 2;
+  }
+
+  if (!seenReq || !seenKey || !seenEdition || !seenOut ||
+      opts.reqPath.empty() || opts.keyPath.empty() || opts.edition.empty() ||
+      opts.outPath.empty()) {
+    std::fprintf(
+        stderr,
+        "nexkeyctl: --recovery-issue needs --req=PATH --key=PATH "
+        "--edition=full|demo|trial|beta --out=PATH [--expires-at=UNIX] "
+        "[--tenant=ID] [--key-id=ID]\n");
+    return 2;
+  }
+
+  if (seenExpiresAt) {
+    int64_t parsedExpiresAt = 0;
+    if (!nexkeyctl::parseStrictPositiveInt64(expiresAtStr, parsedExpiresAt)) {
+      std::fprintf(stderr,
+                   "nexkeyctl: --expires-at must be a positive integer (unix "
+                   "seconds), got \"%s\"\n",
+                   expiresAtStr.c_str());
+      return 2;
+    }
+    opts.hasExpiresAt = true;
+    opts.expiresAt = parsedExpiresAt;
+  }
+
+  const nexkeyctl::RecoveryIssueResult res = nexkeyctl::runRecoveryIssue(opts);
+  if (!res.ok) {
+    std::fprintf(stderr, "nexkeyctl: recovery-issue failed: %s\n",
+                 res.error.c_str());
+    return 1;
+  }
+  if (!res.warning.empty()) {
+    std::fprintf(stderr, "%s\n", res.warning.c_str());
+  }
+
+  std::printf("wrote              : %s\n", opts.outPath.c_str());
+  std::printf("  tenant           : %s\n", res.tenantId.c_str());
+  std::printf("  keyId            : %s\n", res.keyId.c_str());
+  std::printf("  activationId     : %s\n", res.activationId.c_str());
+  std::printf("  edition          : %s\n", res.edition.c_str());
+  std::printf("  entitlement      : %s\n", res.entitlement.c_str());
+  std::printf("  policyRevision   : 1\n");
+  std::printf("  expiresAt        : %s\n",
+              res.expiresAt == 0 ? "never" : formatIsoUtc(res.expiresAt).c_str());
+  std::printf("  offlineValidUntil: %s\n",
+              formatIsoUtc(res.offlineValidUntil).c_str());
+  return 0;
 }
 
 #if NEXKEYCTL_HAS_DCTL_PACKAGER
@@ -419,11 +633,10 @@ const char *noticeSeverityName(NexKeyRuntimeNoticeSeverity severity) {
   return "?";
 }
 
-// The update handle has no defaults for these two — copyConfig() rejects a
-// config that omits either — so the tool supplies the machine it is running
-// on and lets --platform/--architecture override. Overriding is a real use:
-// asking what a Windows client would be offered, from a Mac, is exactly the
-// kind of question this tool exists to answer.
+// The update handle has no defaults for these two — nexkeyruntime_create()
+// rejects a config that omits either — so the tool supplies the machine it is
+// running on and lets --platform/--architecture override. Overriding lets you
+// query what a Windows client would be offered from a Mac, for example.
 const char *defaultPlatform() {
 #if defined(_WIN32)
   return "windows";
@@ -650,6 +863,9 @@ void usage() {
       "  nexkeyctl --export-request      --out=PATH [--key=KEY] [--tenant=ID] [--product-file=PATH] [--variant=SLUG]\n"
       "  nexkeyctl --import              --response=PATH [--tenant=ID] [--product-file=PATH]\n"
       "  nexkeyctl --export-deactivation --out=PATH [--tenant=ID] [--product-file=PATH]\n"
+      "  nexkeyctl --recovery-keygen     --out=PATH [--force]\n"
+      "  nexkeyctl --recovery-issue      --req=PATH --key=PATH --edition=full|demo|trial|beta --out=PATH\n"
+      "                                  [--expires-at=UNIX] [--tenant=ID] [--key-id=ID]\n"
       "  nexkeyctl --updates        --current-version=X.Y.Z [--tenant=ID] [--artifact=ID]\n"
       "                             [--platform=macos|windows] [--architecture=arm64|x86_64]\n"
       "                             [--channel=stable|beta|nightly] [--base-url=URL]\n"
@@ -677,6 +893,10 @@ void usage() {
       "rendering before the proof exists — that is what makes the file worth\n"
       "acting on without a signature. Send it to whoever administers the licence;\n"
       "they release the seat. Reactivating means a fresh --export-request.\n\n"
+      "--recovery-keygen generates an Ed25519 recovery JWK (mode 0600 on POSIX)\n"
+      "and prints only the public key x to upload to the tenant keyring.\n"
+      "--recovery-issue signs an offline activation certificate (.resp) from an\n"
+      "exported .req file and a recovery JWK without network or backend access.\n\n"
       "--updates is the OTHER handle, and shares nothing with the ones above: no\n"
       "ProductData, no receipt, no licence. It asks the gateway what release and\n"
       "what notices apply to the target you describe, and prints the answer. The\n"
@@ -688,9 +908,57 @@ void usage() {
       nexkeyruntime_version(), NEXKEYCTL_DEFAULT_TENANT);
 }
 
+#if defined(_WIN32)
+bool buildUtf8Argv(std::vector<std::string> &storage,
+                   std::vector<char *> &ptrs) {
+  int wargc = 0;
+  LPWSTR *wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
+  if (!wargv || wargc <= 0) {
+    return false;
+  }
+  storage.clear();
+  storage.reserve(static_cast<std::size_t>(wargc));
+  for (int i = 0; i < wargc; ++i) {
+    const int bytes = WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, nullptr, 0,
+                                          nullptr, nullptr);
+    if (bytes <= 0) {
+      LocalFree(wargv);
+      return false;
+    }
+    std::string utf8(static_cast<std::size_t>(bytes), '\0');
+    if (WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, &utf8[0], bytes, nullptr,
+                            nullptr) <= 0) {
+      LocalFree(wargv);
+      return false;
+    }
+    if (!utf8.empty() && utf8.back() == '\0') {
+      utf8.pop_back();
+    }
+    storage.push_back(std::move(utf8));
+  }
+  LocalFree(wargv);
+
+  ptrs.clear();
+  ptrs.reserve(storage.size() + 1);
+  for (std::string &s : storage) {
+    ptrs.push_back(&s[0]);
+  }
+  ptrs.push_back(nullptr);
+  return true;
+}
+#endif
+
 } // namespace
 
 int main(int argc, char **argv) {
+#if defined(_WIN32)
+  std::vector<std::string> utf8ArgStorage;
+  std::vector<char *> utf8ArgPtrs;
+  if (buildUtf8Argv(utf8ArgStorage, utf8ArgPtrs)) {
+    argc = static_cast<int>(utf8ArgStorage.size());
+    argv = utf8ArgPtrs.data();
+  }
+#endif
   if (argc < 2 || hasFlag(argc, argv, "--help") || hasFlag(argc, argv, "-h")) {
     usage();
     return argc < 2 ? 2 : 0;
@@ -711,13 +979,23 @@ int main(int argc, char **argv) {
   const bool exportRequest = hasFlag(argc, argv, "--export-request");
   const bool importResponse = hasFlag(argc, argv, "--import");
   const bool exportDeactivation = hasFlag(argc, argv, "--export-deactivation");
+  const bool recoveryKeygen = hasFlag(argc, argv, "--recovery-keygen");
+  const bool recoveryIssue = hasFlag(argc, argv, "--recovery-issue");
   const bool updates = hasFlag(argc, argv, "--updates");
   if (activate + deactivate + status + sync + exportRequest + importResponse +
-          exportDeactivation + updates != 1) {
+          exportDeactivation + recoveryKeygen + recoveryIssue + updates != 1) {
     std::fprintf(stderr,
                  "nexkeyctl: pick exactly one of --activate, --deactivate, --status, --sync, "
-                 "--export-request, --import, --export-deactivation, --updates\n");
+                 "--export-request, --import, --export-deactivation, --recovery-keygen, "
+                 "--recovery-issue, --updates\n");
     return 2;
+  }
+
+  if (recoveryKeygen) {
+    return runRecoveryKeygenCli(argc, argv);
+  }
+  if (recoveryIssue) {
+    return runRecoveryIssueCli(argc, argv);
   }
 
   const char *tenant = getArgValue(argc, argv, "--tenant");
