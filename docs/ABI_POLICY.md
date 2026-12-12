@@ -23,7 +23,8 @@ comment directly above the licensing block in the header): values 0–10
 shipped with the update/notice handle; licensing values start at 20 and are
 grouped by concern: 20s are ProductData/config errors, 30s are
 server-reported license errors (Profile B), 40s are
-local-proof errors from `load_local`, 50s are environment errors. A future
+local-proof errors from `load_local`, 50s are environment errors, and 70s are
+Render-Safe Archival attestation results (`NEXKEYRUNTIME_ATTEST_*`). A future
 release may add a new value in an existing block or open a new one; it will
 never reuse or renumber an existing one. Treat unrecognized values as a
 generic failure, not as a crash; switch statements should always have a

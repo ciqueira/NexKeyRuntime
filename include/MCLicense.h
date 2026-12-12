@@ -17,13 +17,13 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <mutex>
 #include <string>
 #include <thread>
 
 #ifdef MC_NEXKEY_ENABLED
 #include <nexkeyruntime/nexkeyruntime.h>
-#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -58,6 +58,12 @@ struct LicenseReport {
 
 // Plugin classification for active license edition.
 enum class ReceiptEdition { Full, Demo, Trial, Beta, Unknown };
+
+// Pending queue snapshot for Render-Safe Archival attestation.
+struct ArchivalQueueStats {
+  std::uint32_t pending = 0;
+  bool retrying = false;
+};
 
 #ifdef MC_NEXKEY_ENABLED
 
@@ -402,6 +408,107 @@ public:
 
   bool demoChart() const { return demoWatermark(); }
 
+  // Enqueues a canonical recipe digest for Render-Safe Archival attestation.
+  bool attestEnqueue(const char *digestHex, std::uint32_t recipeVersion) {
+    if (!handle_ || !configured_) return false;
+    const NexKeyRuntimeResult res =
+        nexkeyruntime_attest_enqueue(handle_, digestHex, recipeVersion);
+    return res == NEXKEYRUNTIME_OK || res == NEXKEYRUNTIME_ATTEST_QUEUED;
+  }
+
+  // Retrieves a cached compact attestation proof (mcn1.<payload>.<sig>) for a digest.
+  bool attestGet(const char *digestHex, std::string &outProof) const {
+    outProof.clear();
+    if (!handle_ || !configured_) return false;
+    char buf[2056];
+    std::size_t written = 0;
+    const NexKeyRuntimeResult res =
+        nexkeyruntime_attest_get(handle_, digestHex, buf, sizeof(buf), &written);
+    if (res == NEXKEYRUNTIME_OK && written > 0) {
+      outProof.assign(buf, written - 1);
+      return true;
+    }
+    return false;
+  }
+
+  // Verifies an embedded or locally cached attestation proof offline
+  // (lock-free cache hit; local Ed25519 verification on cache miss).
+  bool attestVerify(const char *digestHex, const char *optionalProof) const {
+    if (!handle_ || !configured_) return false;
+    return nexkeyruntime_attest_verify(handle_, digestHex, optionalProof) ==
+           NEXKEYRUNTIME_OK;
+  }
+
+  // Returns the current number of queued digests awaiting backend attestation.
+  ArchivalQueueStats attestQueueStats() const {
+    ArchivalQueueStats stats;
+    if (!handle_ || !configured_) return stats;
+    NexKeyRuntimeResult lastErr = NEXKEYRUNTIME_OK;
+    nexkeyruntime_attest_queue_stats(handle_, &stats.pending, &lastErr);
+    stats.retrying =
+        lastErr == NEXKEYRUNTIME_ATTEST_QUEUED ||
+        lastErr == NEXKEYRUNTIME_ATTEST_RATE_LIMITED ||
+        lastErr == NEXKEYRUNTIME_NETWORK_ERROR ||
+        lastErr == NEXKEYRUNTIME_NOT_AVAILABLE;
+    return stats;
+  }
+
+  // Coalesces high-frequency parameter edits onto a single trailing-edge enqueue
+  // (kAttestDebounceMs) executed by recheckWorker_, or flushed immediately on
+  // endEdit() / syncPrivateData(). Prevents intermediate slider drag states from
+  // flooding the persistent queue or hitting backend rate limits.
+  void scheduleAttest(const std::string &digestHex, std::uint32_t recipeVersion) {
+    if (!handle_ || !configured_ || digestHex.size() != 64U) {
+      return;
+    }
+    bool notify = false;
+    {
+      std::lock_guard<std::mutex> lock(recheckMutex_);
+      if (digestHex == lastEnqueuedAttestDigest_ &&
+          recipeVersion == lastEnqueuedAttestRecipeVersion_) {
+        hasPendingAttest_ = false;
+        return;
+      }
+      if (hasPendingAttest_ && digestHex == pendingAttestDigest_ &&
+          recipeVersion == pendingAttestRecipeVersion_) {
+        return;
+      }
+      pendingAttestDigest_ = digestHex;
+      pendingAttestRecipeVersion_ = recipeVersion;
+      pendingAttestDeadline_ =
+          std::chrono::steady_clock::now() +
+          std::chrono::milliseconds(kAttestDebounceMs);
+      hasPendingAttest_ = true;
+      ++attestGen_;
+      notify = true;
+    }
+    if (notify) {
+      recheckCv_.notify_one();
+    }
+  }
+
+  // Immediately flushes any pending debounced attestation digest.
+  void flushPendingAttestNow() {
+    if (!handle_ || !configured_) return;
+    std::string digest;
+    std::uint32_t recipeVersion = 0;
+    {
+      std::lock_guard<std::mutex> lock(recheckMutex_);
+      if (!hasPendingAttest_) return;
+      digest = std::move(pendingAttestDigest_);
+      recipeVersion = pendingAttestRecipeVersion_;
+      hasPendingAttest_ = false;
+      lastEnqueuedAttestDigest_ = digest;
+      lastEnqueuedAttestRecipeVersion_ = recipeVersion;
+    }
+    attestEnqueue(digest.c_str(), recipeVersion);
+  }
+
+  bool hasScheduledAttest() const {
+    std::lock_guard<std::mutex> lock(recheckMutex_);
+    return hasPendingAttest_;
+  }
+
   LicenseReport report() const {
     LicenseReport out;
     out.enforcing = MC_NEXKEY_ENFORCE ? true : false;
@@ -495,14 +602,43 @@ private:
     stopRecheck_.store(false, std::memory_order_release);
     try {
       recheckWorker_ = std::thread([this]() {
+        auto nextRefresh = std::chrono::steady_clock::now() +
+                           std::chrono::seconds(kRecheckIntervalSeconds);
         std::unique_lock<std::mutex> lock(recheckMutex_);
+        std::uint64_t seenGen = attestGen_;
         while (!stopRecheck_.load(std::memory_order_acquire)) {
-          if (recheckCv_.wait_for(
-                  lock, std::chrono::seconds(kRecheckIntervalSeconds),
-                  [this] { return stopRecheck_.load(std::memory_order_acquire); })) {
+          auto wakeAt = nextRefresh;
+          if (hasPendingAttest_ && pendingAttestDeadline_ < wakeAt) {
+            wakeAt = pendingAttestDeadline_;
+          }
+          recheckCv_.wait_until(lock, wakeAt, [this, seenGen]() {
+            return stopRecheck_.load(std::memory_order_acquire) ||
+                   attestGen_ != seenGen;
+          });
+          seenGen = attestGen_;
+          if (stopRecheck_.load(std::memory_order_acquire)) {
             break;
           }
-          refresh();
+          const auto now = std::chrono::steady_clock::now();
+          if (hasPendingAttest_ && now >= pendingAttestDeadline_) {
+            const std::string digest = std::move(pendingAttestDigest_);
+            const std::uint32_t recipeVersion = pendingAttestRecipeVersion_;
+            hasPendingAttest_ = false;
+            lastEnqueuedAttestDigest_ = digest;
+            lastEnqueuedAttestRecipeVersion_ = recipeVersion;
+            lock.unlock();
+            attestEnqueue(digest.c_str(), recipeVersion);
+            lock.lock();
+            seenGen = attestGen_;
+            continue;
+          }
+          if (now >= nextRefresh) {
+            nextRefresh = now + std::chrono::seconds(kRecheckIntervalSeconds);
+            lock.unlock();
+            refresh();
+            lock.lock();
+            seenGen = attestGen_;
+          }
         }
       });
     } catch (...) {
@@ -511,6 +647,7 @@ private:
   }
 
   static constexpr int kRecheckIntervalSeconds = 5;
+  static constexpr int kAttestDebounceMs = 1500;
 
   NexKeyRuntimeLicenseHandle *handle_ = nullptr;
   bool configured_ = false;
@@ -526,8 +663,15 @@ private:
   std::thread syncWorker_;
   std::thread recheckWorker_;
   std::atomic<bool> stopRecheck_{false};
-  std::mutex recheckMutex_;
+  mutable std::mutex recheckMutex_;
   std::condition_variable recheckCv_;
+  std::string pendingAttestDigest_;
+  std::uint32_t pendingAttestRecipeVersion_ = 0;
+  std::chrono::steady_clock::time_point pendingAttestDeadline_{};
+  bool hasPendingAttest_ = false;
+  std::string lastEnqueuedAttestDigest_;
+  std::uint32_t lastEnqueuedAttestRecipeVersion_ = 0;
+  std::uint64_t attestGen_ = 0;
 };
 
 #else // MC_NEXKEY_ENABLED
@@ -549,6 +693,17 @@ public:
   int daysRemaining() const { return 0; }
   bool demoWatermark() const { return false; }
   bool demoChart() const { return false; }
+
+  bool attestEnqueue(const char *, std::uint32_t) { return false; }
+  bool attestGet(const char *, std::string &out) const {
+    out.clear();
+    return false;
+  }
+  bool attestVerify(const char *, const char *) const { return false; }
+  ArchivalQueueStats attestQueueStats() const { return {}; }
+  void scheduleAttest(const std::string &, std::uint32_t) {}
+  void flushPendingAttestNow() {}
+  bool hasScheduledAttest() const { return false; }
 
   LicenseReport report() const {
     LicenseReport out;

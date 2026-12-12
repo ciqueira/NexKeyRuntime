@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ciqueira/NexKeyRuntime/schemas/attestation-proof.schema.json",
+  "title": "NexKeyRuntime Render-Safe Archival attestation proof",
+  "description": "Compact Ed25519-signed attestation token (`mcn1.<base64url(payload)>.<base64url(signature)>`) embedded in a host project parameter (`archival_proof`). Once the middle segment is base64url-decoded, it yields the canonical JSON object described by `$defs.payload`, and the trailing segment is the 64-byte Ed25519 signature over those exact decoded UTF-8 bytes, verified offline against the public key in the ProductData keyring identified by `keyId`.",
+  "type": "string",
+  "pattern": "^mcn1\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$",
+  "maxLength": 2048,
+  "$defs": {
+    "payload": {
+      "type": "object",
+      "description": "Decoded, canonical JSON payload signed by the tenant's Ed25519 key.",
+      "required": [
+        "format",
+        "tenantId",
+        "keyId",
+        "digest",
+        "recipeVersion",
+        "issuedAt"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": "mcnexus-attestation-v1",
+          "description": "Fixed wire format identifier."
+        },
+        "tenantId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Tenant slug; must match the value passed to `nexkeyruntime_license_set_tenant_id`."
+        },
+        "keyId": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{1,64}$",
+          "description": "Identifies which public key in the ProductData keyring signed this payload."
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Lowercase 64-character SHA-256 hex digest of the plugin's canonical parameter recipe."
+        },
+        "recipeVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295,
+          "description": "Monotonic plugin recipe schema version."
+        },
+        "issuedAt": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Unix timestamp in seconds when the backend attested this recipe digest."
+        }
+      }
+    }
+  }
+}

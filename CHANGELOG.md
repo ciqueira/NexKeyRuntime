@@ -3,6 +3,22 @@
 All notable changes to the NexKeyRuntime public repository will be
 documented in this file.
 
+## [1.4.8] - 2026-12-12
+
+### Added
+
+- **Render-Safe Archival (`mcnexus-attestation-v1`):**
+  - Exposed `nexkeyruntime_attest_enqueue`, `nexkeyruntime_attest_get`, `nexkeyruntime_attest_verify`, and `nexkeyruntime_attest_queue_stats` along with `NEXKEYRUNTIME_ATTEST_*` result codes (`70..75`) in `include/nexkeyruntime/nexkeyruntime.h`.
+  - Extended `include/MCLicense.h` with `ArchivalQueueStats`, `attestEnqueue`, `attestGet`, `attestVerify`, `attestQueueStats`, and trailing-edge `1.5 s` coalescing (`scheduleAttest`, `flushPendingAttestNow`, `hasScheduledAttest`).
+  - Added header-only C++14 recipe hashing and render-decision helper `include/MCArchival.h` (`sha256Hex`, `appendQuantizedFloat`, `hashCanonicalPayload`, `resolveRenderDecision`).
+  - Added `--attest-inspect` and `--attest-verify` commands to `tools/nexkeyctl` for offline inspection and cryptographic verification of `mcn1.<payload>.<signature>` tokens.
+  - Added `docs/RENDER_SAFE_ARCHIVAL.md` integration guide and `schemas/attestation-proof.schema.json`.
+- **Offline Continuity Commands in `nexkeyctl` (`--recovery-keygen`, `--recovery-issue`):** Added self-contained Ed25519 recovery key generation and offline activation certificate issuance directly in `nexkeyctl` (no external runtime required). `--recovery-keygen` writes RFC 8037 Ed25519 JWKs atomically with owner-only permissions (`0600` on POSIX, owner-only DACL on Windows), refuses to overwrite existing keys without `--force`, and prints only the public key component (`x`). `--recovery-issue` signs offline `.resp` envelopes directly from `.req` files with a 1-year offline validity window, strict argument validation, UTF-8 path support on Windows, and secure in-memory wiping of private key material.
+
+### Changed
+
+- **macOS Deployment Target (`14.6`):** Standardized the default `CMAKE_OSX_DEPLOYMENT_TARGET` to `14.6` across the SDK and `nexkeyctl` CMake configurations while respecting explicit `MACOSX_DEPLOYMENT_TARGET` overrides.
+
 ## [1.4.7] - 2026-12-05
 
 ### Fixed

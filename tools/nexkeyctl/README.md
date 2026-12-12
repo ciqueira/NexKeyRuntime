@@ -83,6 +83,14 @@ cmake --build tools/nexkeyctl/build -j8
 ./build/bin/nexkeyctl --export-request --out=machine-request.json --tenant=mcnexus-sandbox --product-file=sandbox/mcnexus-sandbox.nexkeydat
 ./build/bin/nexkeyctl --import --response=activation-response.json --tenant=mcnexus-sandbox --product-file=sandbox/mcnexus-sandbox.nexkeydat
 ./build/bin/nexkeyctl --export-deactivation --out=deactivation-proof.json --tenant=mcnexus-sandbox --product-file=sandbox/mcnexus-sandbox.nexkeydat
+
+# 7. Render-Safe Archival attestation inspection and offline verification (see docs/RENDER_SAFE_ARCHIVAL.md):
+./build/bin/nexkeyctl --attest-inspect --proof="mcn1.<payload>.<signature>"
+./build/bin/nexkeyctl --attest-verify \
+  --digest="<64-char-sha256-hex>" \
+  --proof="mcn1.<payload>.<signature>" \
+  --tenant=mcnexus-sandbox \
+  --product-file=sandbox/mcnexus-sandbox.nexkeydat
 ```
 
 **Windows:** Replace `./build/bin/nexkeyctl` with `.\build\bin\Release\nexkeyctl.exe`.

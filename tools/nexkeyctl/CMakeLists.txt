@@ -25,6 +25,7 @@ nexkey_find_packager()
 add_executable(nexkeyctl
   main.cpp
   RecoveryTool.cpp
+  AttestTool.cpp
   Ed25519Sign.cpp
   third_party/monocypher/monocypher.c
   third_party/monocypher/monocypher-ed25519.c

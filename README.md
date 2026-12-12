@@ -8,8 +8,8 @@ It exposes three primary capabilities:
 
 - `NexKeyRuntimeHandle`: update checks and product notices (both profiles,
   always available).
-- `NexKeyRuntimeLicenseHandle`: offline license verification and self-service
-  activation.
+- `NexKeyRuntimeLicenseHandle`: offline license verification, self-service
+  activation, and Render-Safe Archival attestation (`mcnexus-attestation-v1`).
 - `NexControl`: zero-latency binary IPC subsystem connecting OpenFX plugins
   with physical MIDI hardware surfaces (such as Midi Fighter Twister and custom MIDI controllers).
 
@@ -76,7 +76,7 @@ void pluginUnload(void) {
 }
 ```
 
-For C++ OFX plugins, [`include/MCLicense.h`](include/MCLicense.h) provides a zero-overhead convenience wrapper handling thread-safe receipt reloading and telemetry reports, and [`include/MCNexControl.h`](include/MCNexControl.h) provides zero-latency hardware parameter binding.
+For C++ OFX plugins, [`include/MCLicense.h`](include/MCLicense.h) provides a zero-overhead convenience wrapper handling thread-safe receipt reloading, telemetry reports, and debounced archival attestation, [`include/MCArchival.h`](include/MCArchival.h) provides header-only canonical recipe hashing, and [`include/MCNexControl.h`](include/MCNexControl.h) provides zero-latency hardware parameter binding.
 
 ---
 
@@ -84,6 +84,7 @@ For C++ OFX plugins, [`include/MCLicense.h`](include/MCLicense.h) provides a zer
 
 - [sandbox/](sandbox/): sandbox environment, pre-provisioned keys, and AI prompts.
 - [docs/INTEGRATION.md](docs/INTEGRATION.md): the license handle end to end (both profiles, UI status reporting, and how external activations reach your plugin).
+- [docs/RENDER_SAFE_ARCHIVAL.md](docs/RENDER_SAFE_ARCHIVAL.md): Render-Safe Archival (`mcnexus-attestation-v1`) — embedding Ed25519 recipe proofs so archived projects keep rendering without watermarks.
 - [docs/NEXCONTROL_INTEGRATION.md](docs/NEXCONTROL_INTEGRATION.md): integrating the real-time MIDI hardware control subsystem (NexControl) into OpenFX plugins.
 - [docs/UPDATES_AND_NOTICES.md](docs/UPDATES_AND_NOTICES.md): the update handle (release checks, product notices, audience and the actions you can offer).
 - [docs/OFFLINE.md](docs/OFFLINE.md): activating a machine that cannot reach the network, and releasing its seat afterwards.
@@ -96,7 +97,7 @@ For C++ OFX plugins, [`include/MCLicense.h`](include/MCLicense.h) provides a zer
   - `04-notices`: host-targeted product advisories
   - `05-offline`: air-gapped activation workflow
   - `06-nexcontrol-ofx`: hardware MIDI control and parameter automation in OpenFX
-- [schemas/](schemas/): JSON wire formats: ProductData, activation certificate, update manifest, and MIDI device profile.
+- [schemas/](schemas/): JSON wire formats: ProductData, activation certificate, attestation proof, update manifest, and MIDI device profile.
 
 ---
 

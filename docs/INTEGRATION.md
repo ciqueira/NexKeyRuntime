@@ -166,3 +166,12 @@ Everything above is the license handle. The other half of the SDK (telling
 your users about new releases and about notices the vendor published) is a
 separate handle with its own lifecycle. See
 [UPDATES_AND_NOTICES.md](UPDATES_AND_NOTICES.md).
+
+## Render-Safe Archival
+
+`NexKeyRuntimeLicenseHandle` also supports embedding Ed25519-signed recipe
+attestation proofs (`mcnexus-attestation-v1`) so projects graded with a Full
+or Beta license continue rendering cleanly without a watermark as long as
+effect parameters remain unchanged. See
+[RENDER_SAFE_ARCHIVAL.md](RENDER_SAFE_ARCHIVAL.md) and
+[`include/MCArchival.h`](../include/MCArchival.h).

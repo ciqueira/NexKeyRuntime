@@ -27,8 +27,8 @@ extern "C" {
    public repository rather than as a build artifact. */
 #define NEXKEYRUNTIME_VERSION_MAJOR 1
 #define NEXKEYRUNTIME_VERSION_MINOR 4
-#define NEXKEYRUNTIME_VERSION_PATCH 7
-#define NEXKEYRUNTIME_VERSION_STRING "1.4.7"
+#define NEXKEYRUNTIME_VERSION_PATCH 8
+#define NEXKEYRUNTIME_VERSION_STRING "1.4.8"
 
 #define NEXKEYRUNTIME_VERSION_CAPACITY 64
 #define NEXKEYRUNTIME_ID_CAPACITY 160
@@ -88,7 +88,15 @@ typedef enum NexKeyRuntimeResult {
   NEXKEYRUNTIME_E_ASSET_UNSUPPORTED_VERSION = 64,
   NEXKEYRUNTIME_E_ASSET_BACKEND_NOT_FOUND = 65,
   NEXKEYRUNTIME_E_ASSET_TOO_LARGE = 66,
-  NEXKEYRUNTIME_E_ASSET_KEY_NOT_FOUND = 67
+  NEXKEYRUNTIME_E_ASSET_KEY_NOT_FOUND = 67,
+
+  /* attestation (Render-Safe Archival) */
+  NEXKEYRUNTIME_ATTEST_QUEUED = 70,
+  NEXKEYRUNTIME_ATTEST_NOT_FOUND = 71,
+  NEXKEYRUNTIME_ATTEST_KEY_UNKNOWN = 72,
+  NEXKEYRUNTIME_ATTEST_LICENSE_REQUIRED = 73,
+  NEXKEYRUNTIME_ATTEST_FEATURE_DISABLED = 74, /* attestation disabled for tenant/plan */
+  NEXKEYRUNTIME_ATTEST_RATE_LIMITED = 75
 } NexKeyRuntimeResult;
 
 typedef enum NexKeyRuntimeUpdateStatus {
@@ -352,6 +360,18 @@ NEXKEYRUNTIME_API NexKeyRuntimeResult nexkeyruntime_license_set_variant(
   NexKeyRuntimeLicenseHandle *handle,
   const char *variant
 );
+/* Optional client identity metadata for both Profile A (plugins calling only
+   load_local()) and Profile B (apps calling activate()). Call before
+   load_local() or activate() so the background poller and activation calls
+   report the integrating client's identity:
+     - "product": integrating client/plugin name (e.g. "mcnexus", "FilmMTF")
+     - "appVersion": integrating client/plugin version string
+   Unknown keys are accepted and ignored. */
+NEXKEYRUNTIME_API NexKeyRuntimeResult nexkeyruntime_license_set_metadata(
+  NexKeyRuntimeLicenseHandle *handle,
+  const char *key,
+  const char *value
+);
 
 /* ===== PROFILE A: VERIFY: the calls every plugin uses. A plugin that
    never calls the activation block below operates as read-only Profile A. ===== */
@@ -373,11 +393,6 @@ NEXKEYRUNTIME_API NexKeyRuntimeRenderDecision nexkeyruntime_license_render_decis
 NEXKEYRUNTIME_API NexKeyRuntimeResult nexkeyruntime_license_set_license_key(
   NexKeyRuntimeLicenseHandle *handle,
   const char *key
-);
-NEXKEYRUNTIME_API NexKeyRuntimeResult nexkeyruntime_license_set_metadata(
-  NexKeyRuntimeLicenseHandle *handle,
-  const char *key,
-  const char *value
 );
 NEXKEYRUNTIME_API NexKeyRuntimeResult nexkeyruntime_license_activate(
   NexKeyRuntimeLicenseHandle *handle
@@ -516,6 +531,55 @@ NEXKEYRUNTIME_API void nexkeyruntime_asset_close(
 NEXKEYRUNTIME_API void nexkeyruntime_asset_test_wipe(
   uint8_t *buffer,
   size_t size
+);
+
+/* ===== RENDER-SAFE ARCHIVAL ATTESTATION API (mcnexus-attestation-v1) ===== */
+
+/* Enqueues an opaque 64-char lowercase hex digest for background batch
+ * attestation. Non-blocking; debounces (~1s) and deduplicates by
+ * (digest_hex, recipe_version).
+ * Returns NEXKEYRUNTIME_OK if already present in local cache,
+ * NEXKEYRUNTIME_ATTEST_QUEUED when enqueued, NEXKEYRUNTIME_ATTEST_LICENSE_REQUIRED
+ * if the handle has no eligible active Full/Beta receipt, NEXKEYRUNTIME_BUSY if
+ * the pending queue is full, or NEXKEYRUNTIME_E_STORAGE if storage
+ * is read-only. */
+NEXKEYRUNTIME_API NexKeyRuntimeResult nexkeyruntime_attest_enqueue(
+  NexKeyRuntimeLicenseHandle *handle,
+  const char *digest_hex,
+  uint32_t recipe_version
+);
+
+/* Synchronous, non-blocking lookup in the in-memory cache (zero network,
+ * zero disk I/O). On NEXKEYRUNTIME_OK or NEXKEYRUNTIME_BUFFER_TOO_SMALL,
+ * *out_written_len (if non-NULL) receives the required size including '\0'.
+ * Passing out_proof_buf == NULL and out_proof_buf_len == 0 with non-NULL
+ * out_written_len queries the required buffer size. */
+NEXKEYRUNTIME_API NexKeyRuntimeResult nexkeyruntime_attest_get(
+  const NexKeyRuntimeLicenseHandle *handle,
+  const char *digest_hex,
+  char *out_proof_buf,
+  size_t out_proof_buf_len,
+  size_t *out_written_len
+);
+
+/* 100% offline verification safe to invoke on the render thread:
+ * - optional_proof != NULL and non-empty: verifies portable mcn1 token offline
+ *   against the handle's atomic ProductData keyring and tenantId (lock-free,
+ *   no disk/network I/O; performs local parsing/Ed25519 work on cache miss).
+ * - optional_proof == NULL or empty: lock-free, zero-allocation lookup on the
+ *   in-memory cache populated outside the render thread. */
+NEXKEYRUNTIME_API NexKeyRuntimeResult nexkeyruntime_attest_verify(
+  const NexKeyRuntimeLicenseHandle *handle,
+  const char *digest_hex,
+  const char *optional_proof
+);
+
+/* Lightweight atomic diagnostic snapshot for plugin UI indicators.
+ * Both output pointers are individually optional (at least one must be non-NULL). */
+NEXKEYRUNTIME_API NexKeyRuntimeResult nexkeyruntime_attest_queue_stats(
+  const NexKeyRuntimeLicenseHandle *handle,
+  uint32_t *out_pending_count,
+  NexKeyRuntimeResult *out_last_error_code
 );
 
 #ifdef __cplusplus

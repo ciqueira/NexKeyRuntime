@@ -17,6 +17,7 @@
 
 #include <nexkeyruntime/nexkeyruntime.h>
 
+#include "AttestTool.h"
 #include "RecoveryTool.h"
 
 #if __has_include("DctlPackager.h")
@@ -99,13 +100,28 @@ const char *resultName(NexKeyRuntimeResult result) {
     case NEXKEYRUNTIME_BUFFER_TOO_SMALL: return "BUFFER_TOO_SMALL";
     case NEXKEYRUNTIME_INTERNAL_ERROR: return "INTERNAL_ERROR";
     case NEXKEYRUNTIME_E_PRODUCT_DATA: return "E_PRODUCT_DATA";
+    case NEXKEYRUNTIME_E_PRODUCT_DATA_EXPIRED: return "E_PRODUCT_DATA_EXPIRED";
+    case NEXKEYRUNTIME_E_ABI_MISMATCH: return "E_ABI_MISMATCH";
     case NEXKEYRUNTIME_E_LICENSE_KEY: return "E_LICENSE_KEY";
     case NEXKEYRUNTIME_E_ACTIVATION_LIMIT: return "E_ACTIVATION_LIMIT";
     case NEXKEYRUNTIME_E_LICENSE_EXPIRED: return "E_LICENSE_EXPIRED";
     case NEXKEYRUNTIME_E_LICENSE_SUSPENDED: return "E_LICENSE_SUSPENDED";
     case NEXKEYRUNTIME_E_LICENSE_REVOKED: return "E_LICENSE_REVOKED";
+    case NEXKEYRUNTIME_E_PRODUCT_ACTIVATED: return "E_PRODUCT_ACTIVATED";
+    case NEXKEYRUNTIME_E_WRONG_TENANT: return "E_WRONG_TENANT";
     case NEXKEYRUNTIME_E_ACTIVATION_NOT_FOUND: return "E_ACTIVATION_NOT_FOUND";
+    case NEXKEYRUNTIME_E_NO_RECEIPT: return "E_NO_RECEIPT";
+    case NEXKEYRUNTIME_E_SIGNATURE: return "E_SIGNATURE";
+    case NEXKEYRUNTIME_E_DEVICE_MISMATCH: return "E_DEVICE_MISMATCH";
+    case NEXKEYRUNTIME_E_ENTITLEMENT: return "E_ENTITLEMENT";
+    case NEXKEYRUNTIME_E_CLOCK: return "E_CLOCK";
     case NEXKEYRUNTIME_E_STORAGE: return "E_STORAGE";
+    case NEXKEYRUNTIME_ATTEST_QUEUED: return "ATTEST_QUEUED";
+    case NEXKEYRUNTIME_ATTEST_NOT_FOUND: return "ATTEST_NOT_FOUND";
+    case NEXKEYRUNTIME_ATTEST_KEY_UNKNOWN: return "ATTEST_KEY_UNKNOWN";
+    case NEXKEYRUNTIME_ATTEST_LICENSE_REQUIRED: return "ATTEST_LICENSE_REQUIRED";
+    case NEXKEYRUNTIME_ATTEST_FEATURE_DISABLED: return "ATTEST_FEATURE_DISABLED";
+    case NEXKEYRUNTIME_ATTEST_RATE_LIMITED: return "ATTEST_RATE_LIMITED";
     default: break;
   }
   static char buffer[32];
@@ -866,6 +882,8 @@ void usage() {
       "  nexkeyctl --recovery-keygen     --out=PATH [--force]\n"
       "  nexkeyctl --recovery-issue      --req=PATH --key=PATH --edition=full|demo|trial|beta --out=PATH\n"
       "                                  [--expires-at=UNIX] [--tenant=ID] [--key-id=ID]\n"
+      "  nexkeyctl --attest-inspect      --proof=TOKEN\n"
+      "  nexkeyctl --attest-verify       --digest=HEX --proof=TOKEN [--tenant=ID] [--product-file=PATH]\n"
       "  nexkeyctl --updates        --current-version=X.Y.Z [--tenant=ID] [--artifact=ID]\n"
       "                             [--platform=macos|windows] [--architecture=arm64|x86_64]\n"
       "                             [--channel=stable|beta|nightly] [--base-url=URL]\n"
@@ -981,13 +999,16 @@ int main(int argc, char **argv) {
   const bool exportDeactivation = hasFlag(argc, argv, "--export-deactivation");
   const bool recoveryKeygen = hasFlag(argc, argv, "--recovery-keygen");
   const bool recoveryIssue = hasFlag(argc, argv, "--recovery-issue");
+  const bool attestInspect = hasFlag(argc, argv, "--attest-inspect");
+  const bool attestVerify = hasFlag(argc, argv, "--attest-verify");
   const bool updates = hasFlag(argc, argv, "--updates");
   if (activate + deactivate + status + sync + exportRequest + importResponse +
-          exportDeactivation + recoveryKeygen + recoveryIssue + updates != 1) {
+          exportDeactivation + recoveryKeygen + recoveryIssue + attestInspect +
+          attestVerify + updates != 1) {
     std::fprintf(stderr,
                  "nexkeyctl: pick exactly one of --activate, --deactivate, --status, --sync, "
                  "--export-request, --import, --export-deactivation, --recovery-keygen, "
-                 "--recovery-issue, --updates\n");
+                 "--recovery-issue, --attest-inspect, --attest-verify, --updates\n");
     return 2;
   }
 
@@ -996,6 +1017,9 @@ int main(int argc, char **argv) {
   }
   if (recoveryIssue) {
     return runRecoveryIssueCli(argc, argv);
+  }
+  if (attestInspect) {
+    return nexkeyctl::runAttestInspectCli(getArgValue(argc, argv, "--proof"));
   }
 
   const char *tenant = getArgValue(argc, argv, "--tenant");
@@ -1047,6 +1071,13 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "nexkeyctl: could not read ProductData from %s\n",
                  resolvedProductFile.c_str());
     return 2;
+  }
+
+  if (attestVerify) {
+    return nexkeyctl::runAttestVerifyCli(
+        getArgValue(argc, argv, "--digest"),
+        getArgValue(argc, argv, "--proof"),
+        tenant, tenantSource, productData, &resultName);
   }
 
   const char *variant = getArgValue(argc, argv, "--variant");
