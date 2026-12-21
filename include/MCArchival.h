@@ -163,23 +163,22 @@ struct RenderDecision {
 };
 
 // Combines active license state with offline archival verification:
-// - Full/Beta/Trial (licenseAllowed && !licenseDemoChart): renders clean.
-// - Verified archival state: renders clean even on Demo or unlicensed hosts.
+// - No active license (!licenseAllowed): denies effect processing (passthrough/neutral),
+//   even if an archival proof is embedded.
+// - Full/Beta (licenseAllowed && !licenseDemoChart): renders clean.
+// - Demo with verified archival state (licenseAllowed && licenseDemoChart && archivalVerified):
+//   renders clean without demo chart/watermark.
 // - Unverified Demo: renders with demo chart/watermark.
-// - Unverified unlicensed: denies effect processing (passthrough/neutral).
 inline RenderDecision resolveRenderDecision(bool licenseAllowed,
                                             bool licenseDemoChart,
                                             bool archivalVerified) {
-  if (licenseAllowed && !licenseDemoChart) {
+  if (!licenseAllowed) {
+    return RenderDecision{false, false};
+  }
+  if (!licenseDemoChart || archivalVerified) {
     return RenderDecision{true, false};
   }
-  if (archivalVerified) {
-    return RenderDecision{true, false};
-  }
-  if (licenseAllowed && licenseDemoChart) {
-    return RenderDecision{true, true};
-  }
-  return RenderDecision{false, false};
+  return RenderDecision{true, true};
 }
 
 } // namespace archival

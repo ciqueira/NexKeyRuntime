@@ -3,6 +3,22 @@
 All notable changes to the NexKeyRuntime public repository will be
 documented in this file.
 
+## [1.4.9] - 2026-12-20
+
+### Added
+
+- **Archival Feature-Disabled Detection (`MCLicense.h`):** Added `ArchivalQueueStats::featureDisabled` and `MCLicense::attestFeatureDisabled()` to surface `NEXKEYRUNTIME_ATTEST_FEATURE_DISABLED` cleanly.
+
+### Changed
+
+- **Render-Safe Archival Policy (`MCArchival.h` & `docs/RENDER_SAFE_ARCHIVAL.md`):** Narrowed `mc::archival::resolveRenderDecision()` so a verified archival proof removes the demo watermark only when an active `Demo` license is present (`licenseAllowed == true`); hosts without an active license remain in bypass. Updated `docs/RENDER_SAFE_ARCHIVAL.md` with DaVinci Resolve integration notes.
+
+### Fixed
+
+- **Concurrent Render Decision Consistency (`nexkeyruntime_license_render_decision`):** Prevented transient `NEXKEYRUNTIME_RENDER_DENY` reads during concurrent `nexkeyruntime_license_load_local()` or background sync refreshes.
+- **Windows Concurrent File Access Reliability:** Improved concurrent file access reliability on Windows when plugins and desktop apps read or update local license state simultaneously.
+- **Read-Only Local Evaluation (`nexkeyruntime_license_load_local`):** Kept `nexkeyruntime_license_load_local()` strictly read-only and persisted caller-supplied license keys only after sync confirmation (`nexkeyruntime_license_request_sync`).
+
 ## [1.4.8] - 2026-12-12
 
 ### Added

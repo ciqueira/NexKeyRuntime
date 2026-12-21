@@ -1,6 +1,6 @@
 # Render-Safe Archival (`mcnexus-attestation-v1`)
 
-Render-Safe Archival allows a project graded with a **Full** (or **Beta**) license to keep rendering cleanly — without a watermark — years later, on a render farm, or after a subscription ends, **as long as the plugin's effect parameters remain unchanged**. Any parameter edit produces a new recipe digest that does not match the embedded proof, immediately restoring normal license enforcement (demo watermark or bypass).
+Render-Safe Archival allows a project graded with a **Full** (or **Beta**) license to keep rendering cleanly — without a watermark — on a **Demo** license or after downgrading to **Demo**, **as long as the plugin's effect parameters remain unchanged**. Any parameter edit produces a new recipe digest that does not match the embedded proof, immediately restoring the demo watermark. Without any active license key on the machine (`licenseAllowed == false`), the plugin stays in bypass with its controls hidden regardless of any embedded proof.
 
 ---
 
@@ -100,6 +100,7 @@ In `describeInContext`:
 
 1. **Hidden persistent proof parameter** (always present):
    - Name: `"archival_proof"` (String, `eStringTypeSingleLine`, `setIsSecret(true)`, `setAnimates(false)`, `setEvaluateOnChange(false)`, `setIsPersistant(true)`).
+   - **Parent it to an existing group** (e.g. `archivalProof->setParent(*supportGroup)`): leaving a secret parameter unparented between two groups causes DaVinci Resolve to render an empty top-level section with a duplicate horizontal divider line in the Inspector.
 2. **Optional manual `Sync Archival` button** (recommended inside your `Support` group):
    - Visible for `Full`, `Beta`, and `Demo` editions.
    - Enabled **only** when the active edition is `Full` or `Beta`, the current recipe digest does **not** yet have a valid embedded `archival_proof`, and the button is not in its 10-second cooldown.
@@ -114,10 +115,13 @@ In `describeInContext`:
   - `scheduleAttest()` coalesces rapid slider drags onto a single **1.5-second trailing-edge** enqueue on `MCLicense`'s background worker — preventing intermediate drag values from flooding the queue.
 - **`endEdit` / `syncPrivateData` (user releases slider or saves project `Cmd+S` / `Ctrl+S`):**
   - Call `license.flushPendingAttestNow()`.
-  - Call `license.attestGet(digest.c_str(), proof)`: if a proof is ready and differs from `archival_proof`, write it into the hidden `archival_proof` parameter so the host persists it inside the project file.
+  - Call `license.attestGet(digest.c_str(), proof)`: if a proof is ready and differs from `archival_proof`, write it into the hidden `archival_proof` parameter (guarded by a re-entrancy flag such as `publishing_ = true`) so the host persists it inside the project file.
+- **UI refresh hooks (`updateArchivalControls` / `syncLicenseGateIfChanged`):**
+  - When `archival_proof` does not yet hold a valid proof for the current digest, check `license.attestGet(digest.c_str(), cachedProof)` + `license.attestVerify(...)` (in-memory, zero network I/O) and auto-embed `cachedProof` into `archival_proof` (guarded by `publishing_ = true`) as soon as the background worker delivers it. This keeps the optional `Sync Archival` button disabled once synced without requiring a second click after the 10-second cooldown or waiting for `syncPrivateData`.
 - **`render` (hot path — zero network I/O, zero disk writes):**
   - Check `const bool licenseAllowed = license.allowed();` and `const bool demoChart = license.demoChart();`.
-  - Only compute `digest` and call `license.attestVerify(digest.c_str(), proof.c_str())` when `!(licenseAllowed && !demoChart)` and `!proof.empty()`.
+  - When `!licenseAllowed`, bypass immediately (`renderEffect = false`, zero hashing/verification).
+  - Only compute `digest` and call `license.attestVerify(digest.c_str(), proof.c_str())` when `licenseAllowed && demoChart` and `!proof.empty()`.
   - Combine with `const auto decision = mc::archival::resolveRenderDecision(licenseAllowed, demoChart, archivalOk);` (`renderEffect`, `showDemoChart`) to render clean output, apply the demo watermark/chart, or pass through when unlicensed.
 
 ---
@@ -140,9 +144,9 @@ In `describeInContext`:
    - The plugin renders normally via the local offline license receipt.
    - `scheduleAttest` / `flushPendingAttestNow` persists the digest to the local pending queue.
    - Once the machine regains connectivity, the SDK's background worker drains the queue automatically and caches the signed proofs locally. Saving the project (`Cmd+S`) embeds the proof into `archival_proof`.
-2. **Opening an archived project offline (unlicensed machine or Demo edition):**
+2. **Opening an archived project offline (Demo edition):**
    - Verification (`nexkeyruntime_attest_verify`) is **100% offline** using the Ed25519 public keyring embedded in `ProductData`.
-   - No network connection and no active license are required to render an already-attested project cleanly.
+   - No network connection is required to render an already-attested project cleanly on an active `Demo` license (machines with no active license remain in bypass).
 
 ---
 

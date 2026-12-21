@@ -63,6 +63,7 @@ enum class ReceiptEdition { Full, Demo, Trial, Beta, Unknown };
 struct ArchivalQueueStats {
   std::uint32_t pending = 0;
   bool retrying = false;
+  bool featureDisabled = false;
 };
 
 #ifdef MC_NEXKEY_ENABLED
@@ -450,7 +451,13 @@ public:
         lastErr == NEXKEYRUNTIME_ATTEST_RATE_LIMITED ||
         lastErr == NEXKEYRUNTIME_NETWORK_ERROR ||
         lastErr == NEXKEYRUNTIME_NOT_AVAILABLE;
+    stats.featureDisabled =
+        lastErr == NEXKEYRUNTIME_ATTEST_FEATURE_DISABLED;
     return stats;
+  }
+
+  bool attestFeatureDisabled() const {
+    return attestQueueStats().featureDisabled;
   }
 
   // Coalesces high-frequency parameter edits onto a single trailing-edge enqueue
@@ -701,6 +708,7 @@ public:
   }
   bool attestVerify(const char *, const char *) const { return false; }
   ArchivalQueueStats attestQueueStats() const { return {}; }
+  bool attestFeatureDisabled() const { return false; }
   void scheduleAttest(const std::string &, std::uint32_t) {}
   void flushPendingAttestNow() {}
   bool hasScheduledAttest() const { return false; }
