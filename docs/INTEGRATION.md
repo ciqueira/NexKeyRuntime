@@ -1,9 +1,17 @@
-# Integration guide (Profile A)
+# Integration guide
 
-This is the supported integration path today: the host application
-(MCNexus) activates and syncs the license; your plugin only verifies.
-Profile B (the product activating on its own) is implemented as well and is
-covered further down; third-party use of the compiled binaries is governed by
+NexKeyRuntime supports two integration modes on the same stable C ABI (`1.0`,
+`1.x` series):
+
+- **Profile A (Plugin + MCNexus App):** the host application (MCNexus or
+  `nexkeyctl`) activates and syncs the license; the plugin loads `ProductData`
+  and verifies the local receipt on the hot path.
+- **Profile B (Standalone App / Custom Launcher):** the product activates,
+  syncs, and deactivates licenses autonomously with no MCNexus app in the loop
+  (see [examples/02-activation](../examples/02-activation) and
+  [examples/05-offline](../examples/05-offline)).
+
+Third-party use of the compiled binaries is governed by
 [BINARY_LICENSE.md](../BINARY_LICENSE.md); see the [README](../README.md).
 
 ## Lifecycle
@@ -115,6 +123,15 @@ Two behaviors worth knowing, because they are deliberate:
 
 `nexkeyruntime_license_destroy` stops and joins that thread before it returns,
 so it is safe for your host to unload the bundle immediately afterwards.
+
+### Storage scope (`USER` vs. `SYSTEM`)
+
+Call `nexkeyruntime_license_set_scope()` before `load_local()` or `activate()`
+to choose where receipts are stored:
+
+- `NEXKEYRUNTIME_SCOPE_USER` (default): current user profile directory.
+- `NEXKEYRUNTIME_SCOPE_SYSTEM`: machine-wide shared location for services,
+  multi-user workstations, and render farms.
 
 ## Staying current
 
